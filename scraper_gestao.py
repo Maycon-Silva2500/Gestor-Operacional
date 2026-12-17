@@ -1,20 +1,23 @@
 """
 scraper_gestao.py — Módulo isolado de Automação Web (RPA) com Playwright
-para coleta do Quadro de Efetivo no sistema "Gestão de Processos".
+para coleta do Quadro de Efetivo no sistema "Gestão de Processos" (Grupo JAL).
 
-COMO PERSONALIZAR PARA O SEU SITE REAL:
-1. Abra o arquivo `.env` na raiz do projeto (ou use a aba "Config. RPA" no app).
-2. Preencha GESTAO_URL, GESTAO_USUARIO, GESTAO_SENHA e defina RPA_MOCK_MODE=false.
-3. Inspecione o HTML do sistema "Gestão de Processos" (F12 no Chrome/Edge) e ajuste
-   os seletores CSS/XPath no dicionário `SELECTORS` logo abaixo.
-4. Opcionalmente, defina RPA_HEADLESS=false no `.env` para ver o navegador abrindo
-   e validar o preenchimento dos campos passo a passo.
+FLUXO REAL MAPEADO (http://192.168.0.122):
+1. Acessa http://192.168.0.122/login, preenche Usuário e Senha e clica em "Entrar".
+2. Se aparecer a tela "/cadastrar_email", clica automaticamente em "Continuar sem cadastrar e-mail".
+3. Para cada linha da Área ativa, navega direto para a URL de consulta do 2º turno:
+   http://192.168.0.122/geope_gepco/efr/consultar_operacao?data_inicial=YYYY-MM-DD&data_final=YYYY-MM-DD&turno=2&linha=CODIGO&matricula=&carro=
+4. Lê o total de carros realizados (card "Carros por turno" ou tabela) e extrai
+   o Escalonamento (ESC.), Prefixo do Carro (incluindo CONT. e TU) e Horário de Pegada (HR. PEG.).
+5. Calcula Faltas = Previstos (Frota Padrão da linha no app) - Realizados.
 """
 
 import os
 import random
+import re
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlencode, urlsplit
 
 from dotenv import load_dotenv
 
@@ -23,39 +26,20 @@ ENV_PATH = os.path.join(BASE_DIR, ".env")
 DATA_DIR = os.path.join(BASE_DIR, "data")
 
 # =============================================================================
-# SELETORES CSS / XPATH DO SISTEMA "GESTÃO DE PROCESSOS"
-# Ajuste os valores abaixo conforme o HTML real do sistema da sua empresa.
+# SELETORES DO SISTEMA "GESTÃO DE PROCESSOS" (192.168.0.122)
 # =============================================================================
 SELECTORS = {
-    # --- Tela de Login ---
-    "campo_usuario": "input[name='usuario'], input#usuario, input[type='text']",
-    "campo_senha": "input[name='senha'], input#senha, input[type='password']",
-    "botao_entrar": "button[type='submit'], input[type='submit'], button:has-text('Entrar')",
-    "indicador_logado": ".navbar, #menu-principal, a:has-text('Sair')",
+    # --- Tela de Login (/login) ---
+    "campo_usuario": "input[name='usuario'], input[name='username'], input[name='login'], input[type='text']",
+    "campo_senha": "input[name='senha'], input[name='password'], input[type='password']",
+    "botao_entrar": "button:has-text('Entrar'), button[type='submit'], input[type='submit']",
 
-    # --- Navegação até o Quadro de Efetivo / Frota em Operação ---
-    # Se o sistema tiver URL direta para a tela de efetivo, informe GESTAO_URL_EFETIVO no .env.
-    # Caso contrário, use cliques no menu:
-    "menu_operacional": "a:has-text('Operacional'), li:has-text('Monitoramento')",
-    "submenu_efetivo": "a:has-text('Efetivo'), a:has-text('Quadro de Frota')",
-    "filtro_data": "input[name='data'], input#data_operacao",
-    "filtro_linha": "input[name='linha'], select#linha",
-    "botao_pesquisar": "button:has-text('Pesquisar'), button:has-text('Filtrar')",
+    # --- Tela intermediária opcional (/cadastrar_email) ---
+    "pular_email": "a:has-text('Continuar sem cadastrar e-mail'), button:has-text('Continuar sem cadastrar e-mail'), text=Continuar sem cadastrar e-mail",
 
-    # --- Tabela de Efetivo por Linha ---
-    "tabela_efetivo_linhas": "table#tabela-efetivo tbody tr, table.efetivo tbody tr",
-    "col_codigo_linha": "td:nth-child(1)",       # Ex: "101"
-    "col_carros_previstos": "td:nth-child(2)",   # Ex: "14"
-    "col_carros_realizados": "td:nth-child(3)",  # Ex: "13"
-
-    # --- Detalhamento de Horário de Pegada (modal, sub-tabela ou expansão da linha) ---
-    "botao_expandir_pegadas": "button.ver-pegadas, a.detalhes-linha",
-    "tabela_pegadas_linhas": "table#tabela-pegadas tbody tr, .modal-pegadas tbody tr",
-    "col_prefixo_carro": "td:nth-child(1)",      # Ex: "4012"
-    "col_tabela_carro": "td:nth-child(2)",       # Ex: "T01"
-    "col_horario_pegada": "td:nth-child(3)",     # Ex: "04:45"
-    "col_status_carro": "td:nth-child(4)",       # Ex: "EM OPERAÇÃO" / "ATRASADO"
-    "botao_fechar_modal": "button.close, button:has-text('Fechar')",
+    # --- Tela Consulta na Operação (/geope_gepco/efr/consultar_operacao) ---
+    "tabela_operacao_linhas": "table tbody tr",
+    "cabecalho_tabela": "table thead th",
 }
 
 
@@ -63,10 +47,11 @@ def carregar_config_rpa() -> Dict[str, Any]:
     """Recarrega o arquivo .env local para refletir alterações feitas na UI."""
     load_dotenv(ENV_PATH, override=True)
     return {
-        "url": os.getenv("GESTAO_URL", "").strip(),
+        "url": os.getenv("GESTAO_URL", "http://192.168.0.122/login").strip(),
         "url_efetivo": os.getenv("GESTAO_URL_EFETIVO", "").strip(),
         "usuario": os.getenv("GESTAO_USUARIO", "").strip(),
         "senha": os.getenv("GESTAO_SENHA", "").strip(),
+        "turno": os.getenv("GESTAO_TURNO", "2").strip() or "2",
         "mock_mode": os.getenv("RPA_MOCK_MODE", "true").strip().lower() in ("1", "true", "sim", "yes"),
         "headless": os.getenv("RPA_HEADLESS", "true").strip().lower() in ("1", "true", "sim", "yes"),
         "timeout_ms": int(os.getenv("RPA_TIMEOUT_MS", "25000")),
@@ -82,28 +67,9 @@ def coletar_efetivo_gestao(
     Executa a coleta de efetivo para a lista de linhas informada.
 
     Parâmetros:
-        linhas_alvo: lista de dicts com ao menos {id, area_id, codigo, descricao, frota_padrao}
+        linhas_alvo: lista de dicts com {id, area_id, codigo, descricao, frota_padrao}
         data_ref: data no formato 'YYYY-MM-DD'
         forcar_mock: se True/False, sobrescreve RPA_MOCK_MODE do .env
-
-    Retorno:
-        {
-            "ok": bool,
-            "modo": "MOCK" | "PRODUCAO",
-            "mensagem": str,
-            "itens": [
-                {
-                    "area_id": int,
-                    "linha_id": int,
-                    "linha_codigo": str,
-                    "previstos": int,
-                    "realizados": int,
-                    "pegadas": [
-                        {"prefixo_carro": "4012", "tabela": "T01", "horario_pegada": "04:45", "status": "EM_OPERACAO"}
-                    ]
-                }
-            ]
-        }
     """
     cfg = carregar_config_rpa()
     usar_mock = cfg["mock_mode"] if forcar_mock is None else forcar_mock
@@ -123,50 +89,47 @@ def coletar_efetivo_gestao(
 
 
 # =============================================================================
-# MODO MOCK (TESTE / SIMULAÇÃO REALISTA)
+# MODO MOCK (TESTE / SIMULAÇÃO REALISTA — 2º TURNO)
 # =============================================================================
 
 def _executar_coleta_mock(linhas_alvo: List[Dict[str, Any]], data_ref: str) -> Dict[str, Any]:
-    """
-    Gera dados operacionais realistas (previsto, realizado e horários de pegada)
-    para validar o app completo antes de plugar os seletores reais do Gestão de Processos.
-    """
+    """Gera dados realistas no formato do 2º turno (Escalonamento + Carro + HR. PEG.)."""
     itens: List[Dict[str, Any]] = []
     rng = random.Random()
 
     for idx, linha in enumerate(linhas_alvo):
         frota_base = int(linha.get("frota_padrao") or 0)
-        previstos = frota_base if frota_base > 0 else rng.randint(8, 16)
+        previstos = frota_base if frota_base > 0 else rng.randint(10, 18)
 
-        # Simula efetivo realista entre 80% e 100%
         faltas_sim = rng.choices([0, 1, 2, 3], weights=[40, 35, 18, 7], k=1)[0]
         faltas_sim = min(faltas_sim, max(0, previstos - 1))
         realizados = max(0, previstos - faltas_sim)
 
-        # Gera lista detalhada de horários de pegada para os carros que entraram na linha
         pegadas = []
-        hora_base = datetime.strptime("04:30", "%H:%M") + timedelta(minutes=(idx * 7) % 30)
-        prefixo_base = 4000 + ((int(linha["id"]) * 100) % 5000)
+        hora_base = datetime.strptime("11:20", "%H:%M") + timedelta(minutes=(idx * 9) % 35)
+        prefixo_base = 128010 + ((int(linha["id"]) * 17) % 300)
 
         for i in range(realizados):
-            horario = (hora_base + timedelta(minutes=i * rng.randint(10, 16))).strftime("%H:%M")
-            atrasado = rng.random() < 0.12
+            horario = (hora_base + timedelta(minutes=i * rng.randint(12, 18))).strftime("%H:%M")
+            tag = "TU" if rng.random() < 0.15 else "EM_OPERACAO"
+            prefixo = str(prefixo_base + i * 4)
+            if tag == "TU":
+                prefixo = f"{prefixo} TU"
             pegadas.append(
                 {
-                    "prefixo_carro": str(prefixo_base + i * 3 + rng.randint(1, 2)),
-                    "tabela": f"T{i + 1:02d}",
+                    "prefixo_carro": prefixo,
+                    "tabela": f"ESC {i + 1}",
                     "horario_pegada": horario,
-                    "status": "ATRASADO" if atrasado else "EM_OPERACAO",
+                    "status": tag,
                 }
             )
 
-        # Registra as tabelas descobertas (faltas) para conferência visual no detalhe
         for j in range(faltas_sim):
-            horario_prev = (hora_base + timedelta(minutes=(realizados + j) * 14)).strftime("%H:%M")
+            horario_prev = (hora_base + timedelta(minutes=(realizados + j) * 15)).strftime("%H:%M")
             pegadas.append(
                 {
                     "prefixo_carro": "—",
-                    "tabela": f"T{realizados + j + 1:02d}",
+                    "tabela": f"ESC {realizados + j + 1}",
                     "horario_pegada": horario_prev,
                     "status": "FALTA",
                 }
@@ -186,14 +149,44 @@ def _executar_coleta_mock(linhas_alvo: List[Dict[str, Any]], data_ref: str) -> D
     return {
         "ok": True,
         "modo": "MOCK",
-        "mensagem": f"Coleta simulada (Modo Mock) concluída com sucesso para {len(itens)} linha(s) em {data_ref}.",
+        "mensagem": f"Coleta simulada (2º Turno / Modo Mock) concluída para {len(itens)} linha(s) em {data_ref}.",
         "itens": itens,
     }
 
 
 # =============================================================================
-# MODO PRODUÇÃO (PLAYWRIGHT REAL — GESTÃO DE PROCESSOS)
+# MODO PRODUÇÃO (PLAYWRIGHT REAL — GESTÃO DE PROCESSOS 192.168.0.122)
 # =============================================================================
+
+def _extrair_base_url(url_login: str) -> str:
+    parts = urlsplit(url_login)
+    if parts.scheme and parts.netloc:
+        return f"{parts.scheme}://{parts.netloc}"
+    return "http://192.168.0.122"
+
+
+def _montar_url_consulta(cfg: Dict[str, Any], data_ref: str, codigo_linha: str) -> str:
+    """
+    Monta a URL direta da Consulta na Operação (2º turno):
+    http://192.168.0.122/geope_gepco/efr/consultar_operacao?data_inicial=2026-12-17&data_final=2026-12-17&turno=2&linha=128001&matricula=&carro=
+    """
+    if cfg["url_efetivo"]:
+        base_consulta = cfg["url_efetivo"].split("?")[0]
+    else:
+        base_consulta = f"{_extrair_base_url(cfg['url'])}/geope_gepco/efr/consultar_operacao"
+
+    params = urlencode(
+        {
+            "data_inicial": data_ref,
+            "data_final": data_ref,
+            "turno": cfg["turno"],  # Padrão: "2" (2º turno)
+            "linha": codigo_linha,
+            "matricula": "",
+            "carro": "",
+        }
+    )
+    return f"{base_consulta}?{params}"
+
 
 def _executar_coleta_playwright(
     linhas_alvo: List[Dict[str, Any]],
@@ -201,16 +194,16 @@ def _executar_coleta_playwright(
     cfg: Dict[str, Any],
 ) -> Dict[str, Any]:
     """
-    Acessa o site "Gestão de Processos" com Playwright, realiza login e raspa
-    os dados de efetivo e horários de pegada das linhas da área selecionada.
+    Acessa o Gestão de Processos (192.168.0.122), faz login, pula a tela de
+    cadastro de e-mail se aparecer, e consulta cada linha da área no 2º turno.
     """
     if not cfg["url"] or not cfg["usuario"] or not cfg["senha"]:
         return {
             "ok": False,
             "modo": "PRODUCAO",
             "mensagem": (
-                "Credenciais incompletas para modo Produção. Configure GESTAO_URL, "
-                "GESTAO_USUARIO e GESTAO_SENHA na aba 'Config. RPA' ou no arquivo .env."
+                "Credenciais incompletas para modo Produção. Configure URL (ex: http://192.168.0.122/login), "
+                "Usuário e Senha na aba 'Áreas, Linhas & RPA → Robô RPA'."
             ),
             "itens": [],
         }
@@ -223,105 +216,85 @@ def _executar_coleta_playwright(
             "modo": "PRODUCAO",
             "mensagem": (
                 "Playwright não está instalado. Execute 'pip install playwright' "
-                "e 'playwright install chromium' no ambiente Python."
+                "e 'playwright install chromium'."
             ),
             "itens": [],
         }
 
-    linhas_por_codigo = {str(l["codigo"]).strip().upper(): l for l in linhas_alvo}
     itens_coletados: List[Dict[str, Any]] = []
     timeout_ms = cfg["timeout_ms"]
 
     try:
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=cfg["headless"])
-            context = browser.new_context(viewport={"width": 1366, "height": 900})
+            context = browser.new_context(
+                viewport={"width": 1440, "height": 900},
+                ignore_https_errors=True,
+            )
             page = context.new_page()
             page.set_default_timeout(timeout_ms)
 
             try:
-                # 1. Acessa a URL de login do Gestão de Processos
+                # 1. Acessa a tela de Login
                 page.goto(cfg["url"], wait_until="domcontentloaded")
+                page.wait_for_selector(SELECTORS["campo_senha"], timeout=timeout_ms)
 
-                # 2. Preenche credenciais e faz login
-                page.fill(SELECTORS["campo_usuario"], cfg["usuario"])
-                page.fill(SELECTORS["campo_senha"], cfg["senha"])
-                page.click(SELECTORS["botao_entrar"])
-                page.wait_for_selector(SELECTORS["indicador_logado"], timeout=timeout_ms)
+                # 2. Preenche Usuário e Senha e entra
+                page.locator(SELECTORS["campo_usuario"]).first.fill(cfg["usuario"])
+                page.locator(SELECTORS["campo_senha"]).first.fill(cfg["senha"])
+                page.locator(SELECTORS["botao_entrar"]).first.click()
 
-                # 3. Navega até a tela de Quadro de Efetivo
-                if cfg["url_efetivo"]:
-                    page.goto(cfg["url_efetivo"], wait_until="networkidle")
-                else:
-                    page.click(SELECTORS["menu_operacional"])
-                    page.click(SELECTORS["submenu_efetivo"])
+                # Aguarda sair da tela /login
+                page.wait_for_load_state("networkidle")
+                page.wait_for_timeout(800)
 
-                # 4. Aplica filtro de data (formato BR DD/MM/YYYY — ajuste se o site usar ISO)
-                data_br = datetime.strptime(data_ref, "%Y-%m-%d").strftime("%d/%m/%Y")
-                if page.locator(SELECTORS["filtro_data"]).count() > 0:
-                    page.fill(SELECTORS["filtro_data"], data_br)
-                if page.locator(SELECTORS["botao_pesquisar"]).count() > 0:
-                    page.click(SELECTORS["botao_pesquisar"])
+                # 3. Se cair na tela "Cadastre seu e-mail" (/cadastrar_email), clica em pular
+                if "/cadastrar_email" in page.url or page.locator(SELECTORS["pular_email"]).count() > 0:
+                    try:
+                        page.locator(SELECTORS["pular_email"]).first.click()
+                        page.wait_for_load_state("networkidle")
+                        page.wait_for_timeout(600)
+                    except Exception:
+                        pass
 
-                page.wait_for_selector(SELECTORS["tabela_efetivo_linhas"], timeout=timeout_ms)
+                # Verifica se ainda está travado no login (usuário/senha inválidos)
+                if "/login" in page.url:
+                    os.makedirs(DATA_DIR, exist_ok=True)
+                    page.screenshot(path=os.path.join(DATA_DIR, "rpa_erro.png"), full_page=True)
+                    return {
+                        "ok": False,
+                        "modo": "PRODUCAO",
+                        "mensagem": "Não foi possível entrar no Gestão de Processos. Verifique usuário e senha (print salvo em data/rpa_erro.png).",
+                        "itens": [],
+                    }
 
-                # 5. Lê as linhas da tabela de efetivo
-                linhas_tr = page.locator(SELECTORS["tabela_efetivo_linhas"])
-                total_tr = linhas_tr.count()
+                # 4. Consulta cada linha da Área selecionada diretamente pela URL do 2º turno
+                for linha_db in linhas_alvo:
+                    cod_linha = str(linha_db["codigo"]).strip()
+                    url_consulta = _montar_url_consulta(cfg, data_ref, cod_linha)
 
-                for i in range(total_tr):
-                    tr = linhas_tr.nth(i)
-                    cod_txt = tr.locator(SELECTORS["col_codigo_linha"]).inner_text().strip().upper()
+                    page.goto(url_consulta, wait_until="networkidle")
+                    page.wait_for_timeout(700)
 
-                    # Filtra apenas as linhas pertencentes à área selecionada
-                    if cod_txt not in linhas_por_codigo:
-                        continue
+                    # Extrai cabeçalhos dinamicamente para não depender da ordem fixa das colunas
+                    col_map = _mapear_colunas_tabela(page)
+                    pegadas, escalonamentos_unicos = _extrair_pegadas_tabela(page, col_map)
 
-                    linha_db = linhas_por_codigo[cod_txt]
-                    prev_txt = tr.locator(SELECTORS["col_carros_previstos"]).inner_text().strip()
-                    real_txt = tr.locator(SELECTORS["col_carros_realizados"]).inner_text().strip()
+                    # Tenta ler o total oficial do card "Carros por turno" (ex: "2º turno 17")
+                    realizados_card = _extrair_carros_card(page, cfg["turno"])
+                    if realizados_card is not None:
+                        realizados = realizados_card
+                    else:
+                        realizados = len(escalonamentos_unicos) if escalonamentos_unicos else len(pegadas)
 
-                    previstos = _extrair_inteiro(prev_txt)
-                    realizados = _extrair_inteiro(real_txt)
-
-                    # 6. Coleta horários de pegada de cada carro (se botão de detalhe existir)
-                    pegadas = []
-                    btn_detalhe = tr.locator(SELECTORS["botao_expandir_pegadas"])
-                    if btn_detalhe.count() > 0:
-                        btn_detalhe.first.click()
-                        page.wait_for_selector(SELECTORS["tabela_pegadas_linhas"], timeout=8000)
-                        peg_trs = page.locator(SELECTORS["tabela_pegadas_linhas"])
-                        for j in range(peg_trs.count()):
-                            ptr = peg_trs.nth(j)
-                            prefixo = ptr.locator(SELECTORS["col_prefixo_carro"]).inner_text().strip()
-                            tabela = (
-                                ptr.locator(SELECTORS["col_tabela_carro"]).inner_text().strip()
-                                if ptr.locator(SELECTORS["col_tabela_carro"]).count() > 0
-                                else ""
-                            )
-                            horario = ptr.locator(SELECTORS["col_horario_pegada"]).inner_text().strip()
-                            status_raw = (
-                                ptr.locator(SELECTORS["col_status_carro"]).inner_text().strip().upper()
-                                if ptr.locator(SELECTORS["col_status_carro"]).count() > 0
-                                else "EM_OPERACAO"
-                            )
-                            status_norm = _normalizar_status_pegada(status_raw)
-                            pegadas.append(
-                                {
-                                    "prefixo_carro": prefixo,
-                                    "tabela": tabela,
-                                    "horario_pegada": horario,
-                                    "status": status_norm,
-                                }
-                            )
-                        if page.locator(SELECTORS["botao_fechar_modal"]).count() > 0:
-                            page.locator(SELECTORS["botao_fechar_modal"]).first.click()
+                    frota_padrao = int(linha_db.get("frota_padrao") or 0)
+                    previstos = frota_padrao if frota_padrao > 0 else realizados
 
                     itens_coletados.append(
                         {
                             "area_id": int(linha_db["area_id"]),
                             "linha_id": int(linha_db["id"]),
-                            "linha_codigo": cod_txt,
+                            "linha_codigo": cod_linha,
                             "previstos": previstos,
                             "realizados": realizados,
                             "pegadas": pegadas,
@@ -330,14 +303,12 @@ def _executar_coleta_playwright(
 
             except PlaywrightTimeout as exc:
                 os.makedirs(DATA_DIR, exist_ok=True)
-                screenshot_path = os.path.join(DATA_DIR, "rpa_erro.png")
-                page.screenshot(path=screenshot_path, full_page=True)
+                page.screenshot(path=os.path.join(DATA_DIR, "rpa_erro.png"), full_page=True)
                 return {
                     "ok": False,
                     "modo": "PRODUCAO",
                     "mensagem": (
-                        f"Tempo esgotado aguardando elemento no Gestão de Processos. "
-                        f"Verifique os seletores em scraper_gestao.py (print salvo em data/rpa_erro.png). Detalhe: {exc}"
+                        f"Tempo esgotado no Gestão de Processos (print salvo em data/rpa_erro.png). Detalhe: {exc}"
                     ),
                     "itens": [],
                 }
@@ -347,7 +318,7 @@ def _executar_coleta_playwright(
         return {
             "ok": True,
             "modo": "PRODUCAO",
-            "mensagem": f"Coleta RPA concluída: {len(itens_coletados)} linha(s) atualizada(s) em {data_ref}.",
+            "mensagem": f"Coleta RPA (2º Turno) concluída: {len(itens_coletados)} linha(s) atualizada(s) em {data_ref}.",
             "itens": itens_coletados,
         }
 
@@ -360,14 +331,92 @@ def _executar_coleta_playwright(
         }
 
 
-def _extrair_inteiro(texto: str) -> int:
-    digitos = "".join(ch for ch in texto if ch.isdigit())
-    return int(digitos) if digitos else 0
+def _mapear_colunas_tabela(page) -> Dict[str, int]:
+    """
+    Identifica os índices das colunas ESC., CARRO, MOTORISTA e HR. PEG. pelo cabeçalho da tabela.
+    Caso o cabeçalho não seja encontrado, usa os índices observados no sistema (0, 2, 7, 8).
+    """
+    padrao = {"esc": 0, "carro": 2, "motorista": 7, "hr_peg": 8}
+    ths = page.locator(SELECTORS["cabecalho_tabela"])
+    total = ths.count()
+    if total == 0:
+        return padrao
+
+    mapa = dict(padrao)
+    for idx in range(total):
+        txt = ths.nth(idx).inner_text().strip().upper()
+        if txt.startswith("ESC"):
+            mapa["esc"] = idx
+        elif "CARRO" in txt:
+            mapa["carro"] = idx
+        elif "MOTORISTA" in txt:
+            mapa["motorista"] = idx
+        elif "HR. PEG" in txt or "HR PEG" in txt or "PEGADA" in txt:
+            mapa["hr_peg"] = idx
+    return mapa
 
 
-def _normalizar_status_pegada(status_raw: str) -> str:
-    if "FALTA" in status_raw or "DESCOB" in status_raw:
-        return "FALTA"
-    if "ATRAS" in status_raw:
-        return "ATRASADO"
-    return "EM_OPERACAO"
+def _extrair_pegadas_tabela(page, col_map: Dict[str, int]):
+    """Lê todas as linhas da tabela de operação (Escalonamento, Carro, Horário de Pegada)."""
+    pegadas: List[Dict[str, Any]] = []
+    escalonamentos_unicos = set()
+
+    trs = page.locator(SELECTORS["tabela_operacao_linhas"])
+    total_tr = trs.count()
+
+    for i in range(total_tr):
+        tds = trs.nth(i).locator("td")
+        qtd_cols = tds.count()
+        if qtd_cols < 4:
+            continue
+
+        esc_txt = tds.nth(col_map["esc"]).inner_text().strip() if col_map["esc"] < qtd_cols else ""
+        carro_txt = tds.nth(col_map["carro"]).inner_text().strip() if col_map["carro"] < qtd_cols else ""
+        carro_txt = re.sub(r"\s+", " ", carro_txt).strip()
+        hr_peg_txt = tds.nth(col_map["hr_peg"]).inner_text().strip() if col_map["hr_peg"] < qtd_cols else ""
+
+        if not carro_txt and not esc_txt:
+            continue
+
+        upper_carro = carro_txt.upper()
+        if "CONT" in upper_carro:
+            status = "CONTINUACAO"
+        elif "TU" in upper_carro.split():
+            status = "TU"
+        else:
+            status = "EM_OPERACAO"
+
+        # Para contagem de carros/escalonamentos realizados sem duplicar CONT. no mesmo escalonamento
+        if esc_txt:
+            escalonamentos_unicos.add(esc_txt)
+        else:
+            escalonamentos_unicos.add(f"ROW_{i}")
+
+        pegadas.append(
+            {
+                "prefixo_carro": carro_txt or "—",
+                "tabela": f"ESC {esc_txt}" if esc_txt else f"#{i + 1}",
+                "horario_pegada": hr_peg_txt or "--:--",
+                "status": status,
+            }
+        )
+
+    return pegadas, escalonamentos_unicos
+
+
+def _extrair_carros_card(page, turno: str) -> Optional[int]:
+    """
+    Lê o número exibido no card 'Carros por turno' (ex: '2º turno 17').
+    """
+    try:
+        body_text = page.locator("body").inner_text()
+        # Procura padrão como "2º turno 17" ou "2° turno\n17" perto de "Carros por turno"
+        match_secao = re.search(r"Carros por turno(.{0,120})", body_text, re.IGNORECASE | re.DOTALL)
+        trecho = match_secao.group(1) if match_secao else ""
+        if trecho:
+            match_num = re.search(rf"{re.escape(turno)}[º°o]?\s*turno\s*[:\-]?\s*(\d+)", trecho, re.IGNORECASE)
+            if match_num:
+                return int(match_num.group(1))
+    except Exception:
+        pass
+    return None
