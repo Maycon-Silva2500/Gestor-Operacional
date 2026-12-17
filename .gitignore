@@ -1,0 +1,12 @@
+# Ambiente virtual Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# Segredos e banco de dados local
+.env
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/rpa_erro.png

@@ -1,0 +1,728 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CCO Operacional — Diário de Bordo e Monitoramento de Frota</title>
+  <meta name="description" content="Aplicativo local de apoio operacional, diário de bordo, quadro de efetivo com RPA e dashboard gerencial para monitoramento de frota de ônibus." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <div class="app-shell">
+    <!-- SIDEBAR DE NAVEGAÇÃO -->
+    <aside class="sidebar">
+      <div class="sidebar-brand">
+        <div class="brand-mark">CCO</div>
+        <div class="brand-text">
+          <strong>Gestor Operacional</strong>
+          <span>Monitoramento Local</span>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav" aria-label="Menu Principal">
+        <div class="nav-section-label">Operação</div>
+        <button class="nav-item active" data-view="dashboard" id="nav-dashboard">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+          Dashboard
+        </button>
+        <button class="nav-item" data-view="diario" id="nav-diario">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+          Diário de Bordo
+        </button>
+        <button class="nav-item" data-view="efetivo" id="nav-efetivo">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 18v2"/><path d="M18 18v2"/><path d="M2 12h20"/></svg>
+          Quadro de Efetivo
+        </button>
+
+        <div class="nav-section-label">Análise &amp; Sistema</div>
+        <button class="nav-item" data-view="relatorios" id="nav-relatorios">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+          Relatórios
+        </button>
+        <button class="nav-item" data-view="config" id="nav-config">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09c-.66 0-1.25.4-1.51 1z"/></svg>
+          Áreas, Linhas &amp; RPA
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="rpa-pill">
+          <span class="status-dot ok" id="sidebar-rpa-dot"></span>
+          <div>
+            <div style="font-weight: 600; color: var(--text-primary); font-size: 12px;" id="sidebar-rpa-mode">Robô: Modo Mock</div>
+            <div style="font-size: 11px;" id="sidebar-rpa-last">Sem coleta recente</div>
+          </div>
+        </div>
+        <div>SQLite Local • 100% Offline-Ready</div>
+      </div>
+    </aside>
+
+    <!-- CONTEÚDO PRINCIPAL -->
+    <div class="main-area">
+      <!-- TOPBAR GLOBAL COM SELETOR DE ÁREA -->
+      <header class="topbar">
+        <div class="topbar-left">
+          <div class="topbar-title">
+            <h1 id="view-heading">Dashboard Operacional</h1>
+            <p id="view-subheading">Visão consolidada do efetivo e ocorrências da operação</p>
+          </div>
+        </div>
+
+        <div class="topbar-controls">
+          <div class="global-filter">
+            <label for="global-area-select">Área Ativa</label>
+            <select id="global-area-select" aria-label="Selecionar Área Operacional"></select>
+          </div>
+          <div class="global-filter">
+            <label for="global-date-input">Data</label>
+            <input type="date" id="global-date-input" aria-label="Data de referência" />
+          </div>
+          <div class="cco-clock" id="cco-clock" title="Horário local">--:--:--</div>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- ===============================================================
+             VIEW 1: DASHBOARD OPERACIONAL
+             =============================================================== -->
+        <section class="view-section active" id="view-dashboard">
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <span class="kpi-label">Efetivo da Área (Hoje)</span>
+              <span class="kpi-value text-ok" id="dash-kpi-efetivo">0%</span>
+              <span class="kpi-sub" id="dash-kpi-efetivo-sub">0 de 0 carros em linha</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Faltas no Efetivo</span>
+              <span class="kpi-value text-danger" id="dash-kpi-faltas">0</span>
+              <span class="kpi-sub" id="dash-kpi-faltas-sub">Carros descobertos na data</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Trocas de Carros (7d)</span>
+              <span class="kpi-value text-warn" id="dash-kpi-trocas">0</span>
+              <span class="kpi-sub">Substituições registradas</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Assaltos &amp; Sinistros (7d)</span>
+              <span class="kpi-value text-danger" id="dash-kpi-criticos">0</span>
+              <span class="kpi-sub" id="dash-kpi-criticos-sub">0 assaltos • 0 sinistros</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Desvios de Itinerário (7d)</span>
+              <span class="kpi-value text-accent" id="dash-kpi-desvios">0</span>
+              <span class="kpi-sub">Obras, trânsito ou bloqueios</span>
+            </div>
+          </div>
+
+          <div class="charts-grid-top">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <div class="panel-title">Efetivo por Linha — Previsto vs. Realizado</div>
+                  <div class="panel-subtitle">Comparativo de frota com percentual de efetivo e linha de meta</div>
+                </div>
+                <button class="btn btn-secondary btn-sm" id="dash-btn-rpa">Atualizar Efetivo (RPA)</button>
+              </div>
+              <div class="panel-body">
+                <div class="chart-wrap">
+                  <canvas id="chart-efetivo-linhas"></canvas>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <div class="panel-title">Distribuição de Ocorrências</div>
+                  <div class="panel-subtitle">Proporção nos últimos 7 dias</div>
+                </div>
+              </div>
+              <div class="panel-body">
+                <div class="chart-wrap">
+                  <canvas id="chart-distribuicao"></canvas>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <div class="panel-title">Evolução Diária — Faltas e Ocorrências</div>
+                <div class="panel-subtitle">Histórico dos últimos 7 dias (altere o período abaixo para 15 ou 30 dias)</div>
+              </div>
+              <div class="type-tabs" id="dash-range-tabs">
+                <button class="type-tab active" data-days="7">7 dias</button>
+                <button class="type-tab" data-days="15">15 dias</button>
+                <button class="type-tab" data-days="30">30 dias</button>
+              </div>
+            </div>
+            <div class="panel-body">
+              <div class="chart-wrap-tall">
+                <canvas id="chart-evolucao"></canvas>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===============================================================
+             VIEW 2: DIÁRIO DE BORDO
+             =============================================================== -->
+        <section class="view-section" id="view-diario">
+          <div class="two-col-layout">
+            <!-- Formulário rápido de registro -->
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <div class="panel-title" id="oc-form-title">Novo Registro Operacional</div>
+                  <div class="panel-subtitle">Lançamento rápido vinculado à Área ativa</div>
+                </div>
+                <button class="btn btn-secondary btn-sm" id="oc-btn-cancel-edit" style="display:none;">Cancelar Edição</button>
+              </div>
+              <div class="panel-body">
+                <form id="form-ocorrencia">
+                  <input type="hidden" id="oc-id" />
+                  <div class="form-grid">
+                    <div class="form-group full">
+                      <label for="oc-tipo">Tipo de Ocorrência *</label>
+                      <select id="oc-tipo" class="form-control" required>
+                        <option value="TROCA">Troca de Carro</option>
+                        <option value="DESVIO">Desvio de Itinerário</option>
+                        <option value="FALTA">Falta na Linha (Manual)</option>
+                        <option value="ASSALTO">Assalto</option>
+                        <option value="SINISTRO">Sinistro / Acidente</option>
+                      </select>
+                    </div>
+
+                    <div class="form-group">
+                      <label for="oc-area">Área *</label>
+                      <select id="oc-area" class="form-control" required></select>
+                    </div>
+                    <div class="form-group">
+                      <label for="oc-linha">Linha</label>
+                      <select id="oc-linha" class="form-control"></select>
+                    </div>
+
+                    <div class="form-group">
+                      <label for="oc-data">Data *</label>
+                      <input type="date" id="oc-data" class="form-control" required />
+                    </div>
+                    <div class="form-group">
+                      <label for="oc-hora">Horário *</label>
+                      <input type="time" id="oc-hora" class="form-control" required />
+                    </div>
+
+                    <!-- Campos dinâmicos: TROCA / ASSALTO / SINISTRO -->
+                    <div class="form-group" id="grp-carro-retirado">
+                      <label for="oc-carro-retirado" id="lbl-carro-retirado">Carro Retirado</label>
+                      <input type="text" id="oc-carro-retirado" class="form-control mono" placeholder="Ex: 4012" />
+                    </div>
+                    <div class="form-group" id="grp-carro-substituto">
+                      <label for="oc-carro-substituto">Carro Substituto</label>
+                      <input type="text" id="oc-carro-substituto" class="form-control mono" placeholder="Ex: 4099" />
+                    </div>
+
+                    <!-- Campo dinâmico: DESVIO -->
+                    <div class="form-group" id="grp-hora-fim" style="display:none;">
+                      <label for="oc-hora-fim">Horário Fim (Desvio)</label>
+                      <input type="time" id="oc-hora-fim" class="form-control" />
+                    </div>
+
+                    <!-- Campo dinâmico: FALTA -->
+                    <div class="form-group" id="grp-quantidade" style="display:none;">
+                      <label for="oc-quantidade">Qtd. Carros Faltantes</label>
+                      <input type="number" id="oc-quantidade" class="form-control mono" min="1" value="1" />
+                    </div>
+
+                    <!-- Campo dinâmico: ASSALTO / SINISTRO -->
+                    <div class="form-group" id="grp-gravidade" style="display:none;">
+                      <label for="oc-gravidade">Gravidade</label>
+                      <select id="oc-gravidade" class="form-control">
+                        <option value="LEVE">Leve</option>
+                        <option value="MEDIA">Média</option>
+                        <option value="GRAVE">Grave</option>
+                      </select>
+                    </div>
+
+                    <div class="form-group full" id="grp-local">
+                      <label for="oc-local" id="lbl-local">Local / Trecho Afetado / Tabela</label>
+                      <input type="text" id="oc-local" class="form-control" placeholder="Ex: Av. Principal, Ponto Final ou Tabela T04" />
+                    </div>
+
+                    <div class="form-group full">
+                      <label for="oc-motivo">Motivo</label>
+                      <input type="text" id="oc-motivo" class="form-control" placeholder="Ex: Falha mecânica, obra na pista, falta de motorista..." />
+                    </div>
+
+                    <div class="form-group full">
+                      <label for="oc-resumo">Resumo Rápido</label>
+                      <input type="text" id="oc-resumo" class="form-control" placeholder="Descrição curta para leitura rápida no CCO" />
+                    </div>
+
+                    <div class="form-group full">
+                      <label for="oc-obs">Observações Detalhadas</label>
+                      <textarea id="oc-obs" class="form-control" placeholder="Ações tomadas, BO, fiscal acionado, previsão de normalização..."></textarea>
+                    </div>
+                  </div>
+
+                  <div class="form-actions">
+                    <button type="submit" class="btn btn-primary" id="oc-btn-submit">Registrar Ocorrência</button>
+                    <button type="button" class="btn btn-secondary" id="oc-btn-reset">Limpar</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+
+            <!-- Listagem cronológica do dia -->
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <div class="panel-title">Ocorrências Registradas (<span id="diario-count">0</span>)</div>
+                  <div class="panel-subtitle" id="diario-subtitle">Listagem cronológica da data selecionada</div>
+                </div>
+                <div class="filter-bar">
+                  <input type="text" id="diario-busca" class="form-control" style="width: 220px;" placeholder="Buscar carro, linha, motivo..." />
+                </div>
+              </div>
+              <div class="panel-body">
+                <div class="type-tabs" id="diario-tipo-tabs" style="margin-bottom: 14px;">
+                  <button class="type-tab active" data-tipo="TODOS">Todos</button>
+                  <button class="type-tab" data-tipo="TROCA">Trocas</button>
+                  <button class="type-tab" data-tipo="DESVIO">Desvios</button>
+                  <button class="type-tab" data-tipo="FALTA">Faltas</button>
+                  <button class="type-tab" data-tipo="ASSALTO">Assaltos</button>
+                  <button class="type-tab" data-tipo="SINISTRO">Sinistros</button>
+                </div>
+
+                <div class="timeline-list" id="diario-lista"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===============================================================
+             VIEW 3: QUADRO DE EFETIVO + AUTOMAÇÃO RPA
+             =============================================================== -->
+        <section class="view-section" id="view-efetivo">
+          <!-- Barra de ações do Robô RPA -->
+          <div class="rpa-toolbar">
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <button class="btn btn-primary" id="btn-rodar-rpa">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+                Atualizar Efetivo (Gestão de Processos)
+              </button>
+              <span class="badge badge-neutral" id="efetivo-badge-modo">Modo Mock</span>
+              <span class="text-muted" style="font-size:12px;" id="efetivo-ultima-coleta">Última coleta: —</span>
+            </div>
+
+            <div class="rpa-schedule-inline">
+              <label class="switch-label">
+                <input type="checkbox" id="rpa-auto-toggle" />
+                Coleta automática a cada
+              </label>
+              <select id="rpa-interval-select" class="form-control" style="width: 96px; padding: 6px 8px;">
+                <option value="5">5 min</option>
+                <option value="10">10 min</option>
+                <option value="15" selected>15 min</option>
+                <option value="30">30 min</option>
+                <option value="60">60 min</option>
+              </select>
+              <button class="btn btn-secondary btn-sm" id="btn-salvar-agendamento">Salvar</button>
+            </div>
+          </div>
+
+          <!-- KPIs do Quadro de Efetivo -->
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <span class="kpi-label">Carros Previstos</span>
+              <span class="kpi-value" id="ef-kpi-previstos">0</span>
+              <span class="kpi-sub">Frota programada</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Carros Realizados</span>
+              <span class="kpi-value text-accent" id="ef-kpi-realizados">0</span>
+              <span class="kpi-sub">Carros que entraram na linha</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Faltas Calculadas</span>
+              <span class="kpi-value text-danger" id="ef-kpi-faltas">0</span>
+              <span class="kpi-sub">Previsto − Realizado</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">% Efetivo Total</span>
+              <span class="kpi-value text-ok" id="ef-kpi-percentual">0%</span>
+              <span class="kpi-sub" id="ef-kpi-meta">Meta da área: 95%</span>
+            </div>
+          </div>
+
+          <!-- Tabela do Quadro de Efetivo -->
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <div class="panel-title">Quadro de Efetivo por Linha</div>
+                <div class="panel-subtitle">Clique em "Pegadas" para ver o prefixo e horário de pegada de cada carro da linha</div>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Linha</th>
+                    <th>Área</th>
+                    <th>Previstos</th>
+                    <th>Realizados</th>
+                    <th>Faltas</th>
+                    <th>% Efetivo</th>
+                    <th>Origem</th>
+                    <th style="text-align:right;">Ações</th>
+                  </tr>
+                </thead>
+                <tbody id="efetivo-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===============================================================
+             VIEW 4: RELATÓRIOS CONSOLIDADOS
+             =============================================================== -->
+        <section class="view-section" id="view-relatorios">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <div class="panel-title">Filtros do Relatório Consolidado</div>
+                <div class="panel-subtitle">Consolide Assaltos, Trocas, Sinistros, Desvios e Faltas por período, Área e Linha</div>
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <button class="btn btn-secondary btn-sm" id="btn-copiar-whatsapp">Resumo WhatsApp / E-mail</button>
+                <button class="btn btn-success btn-sm" id="btn-exportar-csv">Exportar CSV (Excel)</button>
+              </div>
+            </div>
+            <div class="panel-body">
+              <div class="filter-bar">
+                <div class="form-group" style="min-width:150px;">
+                  <label for="rel-data-ini">Data Inicial</label>
+                  <input type="date" id="rel-data-ini" class="form-control" />
+                </div>
+                <div class="form-group" style="min-width:150px;">
+                  <label for="rel-data-fim">Data Final</label>
+                  <input type="date" id="rel-data-fim" class="form-control" />
+                </div>
+                <div class="form-group" style="min-width:210px;">
+                  <label for="rel-area">Área</label>
+                  <select id="rel-area" class="form-control"></select>
+                </div>
+                <div class="form-group" style="min-width:220px;">
+                  <label for="rel-linha">Linha</label>
+                  <select id="rel-linha" class="form-control"></select>
+                </div>
+                <div class="form-group" style="justify-content:flex-end;">
+                  <label>&nbsp;</label>
+                  <button class="btn btn-primary" id="btn-aplicar-relatorio">Filtrar Relatório</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- KPIs do Relatório -->
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <span class="kpi-label">Assaltos</span>
+              <span class="kpi-value text-danger" id="rel-kpi-assaltos">0</span>
+              <span class="kpi-sub">Ocorrências no período</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Trocas de Carros</span>
+              <span class="kpi-value text-warn" id="rel-kpi-trocas">0</span>
+              <span class="kpi-sub">Substituições operacionais</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Sinistros</span>
+              <span class="kpi-value text-danger" id="rel-kpi-sinistros">0</span>
+              <span class="kpi-sub">Acidentes / avarias</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Faltas Consolidadas</span>
+              <span class="kpi-value" style="color:var(--orange);" id="rel-kpi-faltas">0</span>
+              <span class="kpi-sub" id="rel-kpi-faltas-sub">Efetivo: 0 • Manual: 0</span>
+            </div>
+            <div class="kpi-card">
+              <span class="kpi-label">Efetivo Médio</span>
+              <span class="kpi-value text-ok" id="rel-kpi-efetivo">0%</span>
+              <span class="kpi-sub" id="rel-kpi-desvios-sub">Desvios no período: 0</span>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <div class="panel-title">Detalhamento de Ocorrências no Período (<span id="rel-total-rows">0</span>)</div>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Data / Hora</th>
+                    <th>Área / Linha</th>
+                    <th>Tipo</th>
+                    <th>Carros</th>
+                    <th>Local / Motivo</th>
+                    <th>Resumo</th>
+                  </tr>
+                </thead>
+                <tbody id="rel-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ===============================================================
+             VIEW 5: CONFIGURAÇÕES (ÁREAS, LINHAS E ROBÔ RPA)
+             =============================================================== -->
+        <section class="view-section" id="view-config">
+          <div class="subtabs">
+            <button class="subtab-btn active" data-subtab="cfg-areas-linhas">Áreas &amp; Linhas</button>
+            <button class="subtab-btn" data-subtab="cfg-rpa">Robô RPA (Gestão de Processos)</button>
+          </div>
+
+          <!-- Sub-aba: Áreas e Linhas -->
+          <div class="subtab-pane active" id="cfg-areas-linhas">
+            <div class="two-col-equal">
+              <!-- Gestão de Áreas -->
+              <div class="panel">
+                <div class="panel-header">
+                  <div>
+                    <div class="panel-title">Áreas Operacionais</div>
+                    <div class="panel-subtitle">Cadastre as áreas de atuação (ex: A01, A02)</div>
+                  </div>
+                </div>
+                <div class="panel-body">
+                  <form id="form-area" style="margin-bottom: 18px;">
+                    <input type="hidden" id="area-id" />
+                    <div class="form-grid">
+                      <div class="form-group">
+                        <label for="area-codigo">Código *</label>
+                        <input type="text" id="area-codigo" class="form-control mono" placeholder="Ex: A04" required />
+                      </div>
+                      <div class="form-group">
+                        <label for="area-meta">Meta Efetivo (%)</label>
+                        <input type="number" id="area-meta" class="form-control mono" min="50" max="100" step="0.5" value="95" />
+                      </div>
+                      <div class="form-group full">
+                        <label for="area-nome">Nome da Área *</label>
+                        <input type="text" id="area-nome" class="form-control" placeholder="Ex: Área A04 — Zona Oeste" required />
+                      </div>
+                      <div class="form-group full">
+                        <label for="area-desc">Descrição</label>
+                        <input type="text" id="area-desc" class="form-control" placeholder="Corredores ou terminais atendidos" />
+                      </div>
+                    </div>
+                    <div class="form-actions">
+                      <button type="submit" class="btn btn-primary btn-sm" id="btn-save-area">Salvar Área</button>
+                      <button type="button" class="btn btn-secondary btn-sm" id="btn-cancel-area" style="display:none;">Cancelar</button>
+                    </div>
+                  </form>
+
+                  <div class="table-responsive">
+                    <table class="data-table">
+                      <thead>
+                        <tr>
+                          <th>Código</th>
+                          <th>Nome</th>
+                          <th>Meta</th>
+                          <th style="text-align:right;">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody id="areas-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Gestão de Linhas -->
+              <div class="panel">
+                <div class="panel-header">
+                  <div>
+                    <div class="panel-title">Linhas por Área</div>
+                    <div class="panel-subtitle">Vincule linhas e frota programada padrão a cada área</div>
+                  </div>
+                </div>
+                <div class="panel-body">
+                  <form id="form-linha" style="margin-bottom: 18px;">
+                    <input type="hidden" id="linha-id" />
+                    <div class="form-grid">
+                      <div class="form-group full">
+                        <label for="linha-area">Área Operacional *</label>
+                        <select id="linha-area" class="form-control" required></select>
+                      </div>
+                      <div class="form-group">
+                        <label for="linha-codigo">Código da Linha *</label>
+                        <input type="text" id="linha-codigo" class="form-control mono" placeholder="Ex: 101" required />
+                      </div>
+                      <div class="form-group">
+                        <label for="linha-frota">Frota Padrão (Previsto)</label>
+                        <input type="number" id="linha-frota" class="form-control mono" min="0" value="10" />
+                      </div>
+                      <div class="form-group full">
+                        <label for="linha-desc">Descrição da Linha *</label>
+                        <input type="text" id="linha-desc" class="form-control" placeholder="Ex: Terminal Norte / Centro" required />
+                      </div>
+                    </div>
+                    <div class="form-actions">
+                      <button type="submit" class="btn btn-primary btn-sm" id="btn-save-linha">Salvar Linha</button>
+                      <button type="button" class="btn btn-secondary btn-sm" id="btn-cancel-linha" style="display:none;">Cancelar</button>
+                    </div>
+                  </form>
+
+                  <div class="table-responsive">
+                    <table class="data-table">
+                      <thead>
+                        <tr>
+                          <th>Linha</th>
+                          <th>Área</th>
+                          <th>Frota</th>
+                          <th style="text-align:right;">Ações</th>
+                        </tr>
+                      </thead>
+                      <tbody id="linhas-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-aba: Configuração do Robô RPA -->
+          <div class="subtab-pane" id="cfg-rpa">
+            <div class="two-col-equal">
+              <div class="panel">
+                <div class="panel-header">
+                  <div>
+                    <div class="panel-title">Credenciais Locais — Gestão de Processos</div>
+                    <div class="panel-subtitle">Salvas exclusivamente no arquivo <code class="mono">.env</code> local da pasta do projeto</div>
+                  </div>
+                </div>
+                <div class="panel-body">
+                  <form id="form-rpa-config">
+                    <div class="form-grid">
+                      <div class="form-group full">
+                        <label for="rpa-url">URL de Login (Gestão de Processos)</label>
+                        <input type="url" id="rpa-url" class="form-control" placeholder="https://gestaodeprocessos.suaempresa.com.br/login" />
+                      </div>
+                      <div class="form-group full">
+                        <label for="rpa-url-efetivo">URL Direta do Quadro de Efetivo (Opcional)</label>
+                        <input type="url" id="rpa-url-efetivo" class="form-control" placeholder="https://gestaodeprocessos.suaempresa.com.br/efetivo" />
+                      </div>
+                      <div class="form-group">
+                        <label for="rpa-usuario">Usuário</label>
+                        <input type="text" id="rpa-usuario" class="form-control" placeholder="Seu login" autocomplete="off" />
+                      </div>
+                      <div class="form-group">
+                        <label for="rpa-senha">Senha (<span id="rpa-senha-status">não definida</span>)</label>
+                        <input type="password" id="rpa-senha" class="form-control" placeholder="Deixe em branco para manter" autocomplete="new-password" />
+                      </div>
+                      <div class="form-group full" style="gap: 10px; margin-top: 6px;">
+                        <label class="switch-label">
+                          <input type="checkbox" id="rpa-mock-mode" checked />
+                          Modo Mock / Teste (gera dados fictícios realistas sem acessar o site real)
+                        </label>
+                        <label class="switch-label">
+                          <input type="checkbox" id="rpa-headless" checked />
+                          Executar navegador em segundo plano (Headless) — desmarque para ver o robô trabalhando
+                        </label>
+                      </div>
+                    </div>
+                    <div class="form-actions">
+                      <button type="submit" class="btn btn-primary">Salvar Configurações RPA</button>
+                      <button type="button" class="btn btn-secondary" id="btn-testar-mock">Testar Coleta Mock Agora</button>
+                    </div>
+                  </form>
+                </div>
+              </div>
+
+              <div class="panel">
+                <div class="panel-header">
+                  <div>
+                    <div class="panel-title">Histórico de Execuções do Robô</div>
+                    <div class="panel-subtitle">Últimas coletas realizadas (manuais e agendadas)</div>
+                  </div>
+                </div>
+                <div class="table-responsive">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Horário</th>
+                        <th>Modo</th>
+                        <th>Status</th>
+                        <th>Detalhe</th>
+                      </tr>
+                    </thead>
+                    <tbody id="rpa-logs-tbody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- MODAL: RESUMO WHATSAPP / E-MAIL -->
+  <div class="modal-backdrop" id="modal-whatsapp">
+    <div class="modal-box">
+      <div class="modal-header">
+        <strong style="font-size: 14px;">Resumo Pronto para WhatsApp / E-mail</strong>
+        <button class="btn btn-secondary btn-sm" id="btn-close-whatsapp">Fechar</button>
+      </div>
+      <div class="modal-body">
+        <pre class="whatsapp-pre" id="whatsapp-preview-text"></pre>
+        <div class="form-actions">
+          <button class="btn btn-success" id="btn-copy-whatsapp-text">Copiar Texto</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: AJUSTE MANUAL DE EFETIVO -->
+  <div class="modal-backdrop" id="modal-efetivo-manual">
+    <div class="modal-box" style="max-width: 420px;">
+      <div class="modal-header">
+        <strong style="font-size: 14px;" id="modal-ef-title">Ajustar Efetivo Manualmente</strong>
+        <button class="btn btn-secondary btn-sm" id="btn-close-ef-manual">Fechar</button>
+      </div>
+      <div class="modal-body">
+        <form id="form-ef-manual">
+          <input type="hidden" id="ef-man-area-id" />
+          <input type="hidden" id="ef-man-linha-id" />
+          <div class="form-grid">
+            <div class="form-group">
+              <label for="ef-man-previstos">Carros Previstos</label>
+              <input type="number" id="ef-man-previstos" class="form-control mono" min="0" required />
+            </div>
+            <div class="form-group">
+              <label for="ef-man-realizados">Carros Realizados</label>
+              <input type="number" id="ef-man-realizados" class="form-control mono" min="0" required />
+            </div>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary">Salvar Ajuste</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOASTS -->
+  <div class="toast-container" id="toast-container"></div>
+
+  <script src="/static/js/api.js"></script>
+  <script src="/static/js/charts.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>
