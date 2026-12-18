@@ -53,7 +53,7 @@ def carregar_config_rpa() -> Dict[str, Any]:
         "senha": os.getenv("GESTAO_SENHA", "").strip(),
         "turno": os.getenv("GESTAO_TURNO", "2").strip() or "2",
         "mock_mode": os.getenv("RPA_MOCK_MODE", "true").strip().lower() in ("1", "true", "sim", "yes"),
-        "headless": os.getenv("RPA_HEADLESS", "true").strip().lower() in ("1", "true", "sim", "yes"),
+        "headless": os.getenv("RPA_HEADLESS", "false").strip().lower() in ("1", "true", "sim", "yes"),
         "timeout_ms": int(os.getenv("RPA_TIMEOUT_MS", "25000")),
     }
 
@@ -188,6 +188,35 @@ def _montar_url_consulta(cfg: Dict[str, Any], data_ref: str, codigo_linha: str) 
     return f"{base_consulta}?{params}"
 
 
+def _lancar_navegador(p, headless: bool):
+    """
+    Abre o navegador já instalado no Windows (Chrome ou Edge) sem precisar baixar
+    o Chromium do Playwright (evita bloqueios de firewall/permissão em PCs de trabalho).
+    Ordem de tentativa: Google Chrome -> Microsoft Edge -> Chromium do Playwright.
+    """
+    base_kwargs: Dict[str, Any] = {
+        "headless": headless,
+        "slow_mo": 0 if headless else 150,
+    }
+    if not headless:
+        base_kwargs["args"] = ["--start-maximized"]
+
+    erros = []
+    for canal in ("chrome", "msedge", None):
+        try:
+            kwargs = dict(base_kwargs)
+            if canal:
+                kwargs["channel"] = canal
+            return p.chromium.launch(**kwargs)
+        except Exception as exc:
+            erros.append(f"{canal or 'chromium'}: {exc}")
+
+    raise RuntimeError(
+        "Não foi possível abrir Google Chrome, Microsoft Edge ou Chromium. "
+        f"Detalhes: {' | '.join(erros)}"
+    )
+
+
 def _executar_coleta_playwright(
     linhas_alvo: List[Dict[str, Any]],
     data_ref: str,
@@ -226,11 +255,14 @@ def _executar_coleta_playwright(
 
     try:
         with sync_playwright() as p:
-            browser = p.chromium.launch(headless=cfg["headless"])
-            context = browser.new_context(
-                viewport={"width": 1440, "height": 900},
-                ignore_https_errors=True,
-            )
+            browser = _lancar_navegador(p, headless=cfg["headless"])
+            context_kwargs: Dict[str, Any] = {"ignore_https_errors": True}
+            if cfg["headless"]:
+                context_kwargs["viewport"] = {"width": 1440, "height": 900}
+            else:
+                context_kwargs["no_viewport"] = True
+
+            context = browser.new_context(**context_kwargs)
             page = context.new_page()
             page.set_default_timeout(timeout_ms)
 
